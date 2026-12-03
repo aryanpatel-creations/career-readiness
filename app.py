@@ -1,11 +1,11 @@
 import time
 
 import streamlit as st
-from google.genai import errors
 
 from analyzer import AnalysisError, analyze
 from logger import log_session
 from parser import CVError, extract_cv_text
+from payments import PaymentError, create_payment_link, fetch_payment_link_status
 
 MIN_JD_CHARS = 100
 MAX_JD_CHARS = 6000
@@ -27,6 +27,89 @@ st.caption("Tip: remove your phone number and address from the PDF before upload
 
 st.session_state.setdefault("runs", 0)
 st.session_state.setdefault("last_run", 0.0)
+st.session_state.setdefault("payment_verified", False)
+st.session_state.setdefault("paid_link_id", "")
+st.session_state.setdefault("pending_link_id", "")
+st.session_state.setdefault("pending_link_url", "")
+
+
+def _get_return_base_url() -> str:
+    app_url = st.secrets.get("APP_URL", "")
+    if app_url:
+        return str(app_url)
+    try:
+        return st.context.url or ""
+    except Exception:
+        return ""
+
+
+def _verify_and_unlock(client_id: str, client_secret: str, link_id: str) -> str | None:
+    """Verify link_id with Cashfree Sandbox; unlock session if PAID, else return status."""
+    status = fetch_payment_link_status(client_id, client_secret, link_id)
+    if status == "PAID":
+        st.session_state.payment_verified = True
+        st.session_state.paid_link_id = link_id
+        st.session_state.pending_link_id = ""
+        st.session_state.pending_link_url = ""
+        if "cf_link_id" in st.query_params:
+            del st.query_params["cf_link_id"]
+        return None
+    st.session_state.pending_link_id = link_id
+    return status
+
+
+cf_client_id = st.secrets.get("CASHFREE_CLIENT_ID", "")
+cf_client_secret = st.secrets.get("CASHFREE_CLIENT_SECRET", "")
+
+returned_link_id = st.query_params.get("cf_link_id", "")
+if returned_link_id and not st.session_state.payment_verified and cf_client_id and cf_client_secret:
+    try:
+        _verify_and_unlock(cf_client_id, cf_client_secret, returned_link_id)
+    except PaymentError as exc:
+        st.error(str(exc))
+
+with st.container(border=True):
+    if st.session_state.payment_verified:
+        st.success(
+            f"Cashfree test payment verified (₹1 INR, Link ID: {st.session_state.paid_link_id}). "
+            "Analysis is unlocked for this session."
+        )
+    elif not cf_client_id or not cf_client_secret:
+        st.warning(
+            "Cashfree Sandbox credentials are not configured. Add `CASHFREE_CLIENT_ID` and "
+            "`CASHFREE_CLIENT_SECRET` to `.streamlit/secrets.toml` to enable test payments."
+        )
+    else:
+        st.info("Sandbox payment gate: Complete a ₹1 INR test payment via Cashfree Sandbox to unlock analysis.")
+        if st.button("Pay ₹1 (Cashfree Test)", key="cf_create_link"):
+            try:
+                link = create_payment_link(
+                    cf_client_id,
+                    cf_client_secret,
+                    return_base_url=_get_return_base_url(),
+                )
+                st.session_state.pending_link_id = link["link_id"]
+                st.session_state.pending_link_url = link["link_url"]
+            except PaymentError as exc:
+                st.error(str(exc))
+
+        if st.session_state.pending_link_id or st.session_state.pending_link_url:
+            with st.container(horizontal=True):
+                if st.session_state.pending_link_url:
+                    st.link_button("Open Cashfree Test Checkout", st.session_state.pending_link_url)
+                if st.session_state.pending_link_id and st.button("Verify Payment", key="cf_verify_payment"):
+                    try:
+                        pending_status = _verify_and_unlock(
+                            cf_client_id,
+                            cf_client_secret,
+                            st.session_state.pending_link_id,
+                        )
+                        if pending_status is None:
+                            st.rerun()
+                        else:
+                            st.warning(f"Payment status is '{pending_status}'. Finish checkout and verify again.")
+                    except PaymentError as exc:
+                        st.error(str(exc))
 
 
 def render(report) -> None:
@@ -65,7 +148,17 @@ def render(report) -> None:
     st.download_button("Download report (JSON)", report.model_dump_json(indent=2), "report.json")
 
 
-if st.button("Analyze Profile", type="primary", disabled=not consent):
+if st.button(
+    "Analyze Profile",
+    type="primary",
+    disabled=not (consent and st.session_state.payment_verified),
+):
+    if not consent:
+        st.warning("Please confirm the consent checkbox first.")
+        st.stop()
+    if not st.session_state.payment_verified:
+        st.warning("Please complete the Cashfree test payment first.")
+        st.stop()
     wait = COOLDOWN_SECONDS - (time.time() - st.session_state.last_run)
     if cv_file is None:
         st.warning("Please upload your resume.")

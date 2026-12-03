@@ -286,3 +286,93 @@ def test_dedupe_and_report_skills():
     assert report.skills("missing") == ["Docker"]
     assert report.match_score == round(100 * (2 * 1.0) / (2 + 1))
 
+
+# ---------------------------------------------------------------------------
+# 6. Cashfree Sandbox payments tests (mocked HTTP)
+# ---------------------------------------------------------------------------
+
+def test_build_return_url():
+    from payments import build_return_url
+
+    assert build_return_url("https://my-app.streamlit.app/?foo=bar", "crp_123") == (
+        "https://my-app.streamlit.app/?cf_link_id=crp_123"
+    )
+    assert build_return_url("https://my-app.streamlit.app", "crp_456") == (
+        "https://my-app.streamlit.app?cf_link_id=crp_456"
+    )
+
+
+def test_create_payment_link_https_and_localhost(monkeypatch):
+    import requests
+    from payments import create_payment_link
+
+    captured = []
+
+    class MockResponse:
+        status_code = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return {
+                "link_id": self._payload["link_id"],
+                "link_url": "https://payments-test.cashfree.com/links/test123",
+                "link_status": "ACTIVE",
+            }
+
+    def fake_post(url, json, headers, timeout):
+        captured.append({"url": url, "json": json, "headers": headers, "timeout": timeout})
+        return MockResponse(json)
+
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    # 1. HTTPS return URL should populate link_meta.return_url
+    res_https = create_payment_link("id_1", "sec_1", return_base_url="https://app.streamlit.app/")
+    assert res_https["link_url"] == "https://payments-test.cashfree.com/links/test123"
+    assert res_https["link_status"] == "ACTIVE"
+    assert "link_meta" in captured[0]["json"]
+    assert "cf_link_id=" in captured[0]["json"]["link_meta"]["return_url"]
+    assert captured[0]["json"]["link_amount"] == 1.0
+    assert captured[0]["json"]["link_currency"] == "INR"
+
+    # 2. HTTP localhost return URL should omit link_meta so Sandbox does not reject it
+    res_http = create_payment_link("id_1", "sec_1", return_base_url="http://localhost:8501")
+    assert res_http["link_url"] == "https://payments-test.cashfree.com/links/test123"
+    assert "link_meta" not in captured[1]["json"]
+
+
+def test_create_payment_link_errors(monkeypatch):
+    import requests
+    from payments import PaymentError, create_payment_link
+
+    with pytest.raises(PaymentError, match="credentials are missing"):
+        create_payment_link("", "secret")
+
+    class BadResponse:
+        status_code = 400
+
+        def json(self):
+            return {"message": "Invalid client credentials"}
+
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: BadResponse())
+    with pytest.raises(PaymentError, match="Invalid client credentials"):
+        create_payment_link("bad_id", "bad_sec")
+
+
+def test_fetch_payment_link_status(monkeypatch):
+    import requests
+    from payments import PaymentError, fetch_payment_link_status
+
+    class PaidResponse:
+        status_code = 200
+
+        def json(self):
+            return {"link_id": "crp_123", "link_status": "paid"}
+
+    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: PaidResponse())
+    assert fetch_payment_link_status("id_1", "sec_1", "crp_123") == "PAID"
+
+    with pytest.raises(PaymentError, match="Missing Cashfree payment link ID"):
+        fetch_payment_link_status("id_1", "sec_1", "")
+

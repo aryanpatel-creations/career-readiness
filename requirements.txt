@@ -3,3 +3,4 @@ pypdf
 google-genai
 pydantic
 gspread
+requests
