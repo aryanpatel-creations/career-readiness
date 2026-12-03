@@ -273,18 +273,105 @@ def test_dedupe_and_report_skills():
         roadmap=[
             RoadmapItem(
                 skill="Docker",
+                priority="medium",
                 what_to_learn="Container basics",
                 platform="Coursera",
                 search_phrase="Docker beginner",
                 estimated_weeks=2,
             )
         ],
+        resume_tips=["Highlight Python API metrics on your top bullet."],
+        interview_questions=["How would you containerize a Python service with Docker?"],
         match_score=calculate_score(deduped),
     )
     assert report.skills("met") == ["Python"]
     assert report.skills("partial") == []
     assert report.skills("missing") == ["Docker"]
     assert report.match_score == round(100 * (2 * 1.0) / (2 + 1))
+
+
+def test_build_prompt_with_track_and_calibration():
+    from analyzer import TRACK_HINTS
+
+    prompt = build_prompt("My CV text", "My JD text", track="MBA / Product & Strategy")
+    assert "Calibration examples" in prompt
+    assert "Target domain focus (MBA / Product & Strategy):" in prompt
+    assert TRACK_HINTS["MBA / Product & Strategy"] in prompt
+    assert prompt.count("</cv>") == 1
+    assert prompt.count("</job_description>") == 1
+
+    fallback_prompt = build_prompt("My CV text", "My JD text", track="Unknown Track")
+    assert TRACK_HINTS["General"] in fallback_prompt
+
+
+def test_analyze_passes_temperature_and_track(monkeypatch):
+    import json
+    from google import genai
+    from analyzer import analyze
+
+    captured = {}
+
+    class FakeInteraction:
+        output_text = json.dumps({
+            "job_title": "Product Manager",
+            "summary": "Strong strategy background.",
+            "requirements": [
+                {
+                    "skill": "Product Strategy",
+                    "category": "soft",
+                    "importance": "must-have",
+                    "status": "met",
+                    "evidence": "Led B2B product roadmap",
+                },
+                {
+                    "skill": "SQL",
+                    "category": "technical",
+                    "importance": "nice-to-have",
+                    "status": "missing",
+                    "evidence": "",
+                },
+            ],
+            "roadmap": [
+                {
+                    "skill": "SQL",
+                    "priority": "medium",
+                    "what_to_learn": "Learn analytical SQL queries.",
+                    "platform": "Coursera",
+                    "search_phrase": "SQL for business analytics",
+                    "estimated_weeks": 2,
+                }
+            ],
+            "resume_tips": ["Quantify user growth on your product roadmap bullet."],
+            "interview_questions": ["How would you query retention metrics using SQL?"],
+        })
+
+    class FakeInteractions:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            return FakeInteraction()
+
+    class FakeClient:
+        def __init__(self, api_key):
+            captured["api_key"] = api_key
+            self.interactions = FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+
+    report = analyze(
+        "Led B2B product roadmap.",
+        "Looking for Product Manager.",
+        api_key="test-key",
+        model="gemini-3.5-flash-lite",
+        track="MBA / Product & Strategy",
+    )
+    assert captured["api_key"] == "test-key"
+    assert captured["model"] == "gemini-3.5-flash-lite"
+    assert captured["generation_config"] == {"temperature": 0.1}
+    assert "MBA / Product & Strategy" in captured["input"]
+    assert report.match_score == 67
+    assert report.roadmap[0].priority == "medium"
+    assert len(report.resume_tips) == 1
+    assert len(report.interview_questions) == 1
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import time
 
 import streamlit as st
 
-from analyzer import AnalysisError, analyze
+from analyzer import TRACKS, AnalysisError, analyze
 from logger import log_session
 from parser import CVError, extract_cv_text
 from payments import PaymentError, create_payment_link, fetch_payment_link_status
@@ -17,6 +17,7 @@ st.title("Career Readiness Report")
 st.caption("Upload your resume, paste a job description, get a skill-gap roadmap.")
 
 cv_file = st.file_uploader("Resume (text PDF, up to 2 MB)", type=["pdf"])
+track = st.selectbox("Target domain / track", TRACKS, index=0)
 jd_text = st.text_area("Target job description", height=220, max_chars=MAX_JD_CHARS)
 consent = st.checkbox(
     "I understand my resume text is sent to Google's Gemini API on its free tier, "
@@ -141,9 +142,21 @@ def render(report) -> None:
     )
 
     if report.roadmap:
+        priority_order = {"high": 0, "medium": 1, "low": 2}
+        sorted_roadmap = sorted(report.roadmap, key=lambda item: priority_order.get(item.priority, 3))
         st.markdown("**Learning roadmap**")
-        st.table([item.model_dump() for item in report.roadmap])
+        st.table([item.model_dump() for item in sorted_roadmap])
         st.caption("Course suggestions are AI-generated. Search the platform to confirm they exist.")
+
+    if report.resume_tips:
+        st.markdown("**Suggested resume improvements**")
+        for tip in report.resume_tips:
+            st.markdown(f"- {tip}")
+
+    if report.interview_questions:
+        st.markdown("**Likely interview questions**")
+        for idx, question in enumerate(report.interview_questions, start=1):
+            st.markdown(f"{idx}. {question}")
 
     st.download_button("Download report (JSON)", report.model_dump_json(indent=2), "report.json")
 
@@ -158,6 +171,9 @@ if st.button(
         st.stop()
     if not st.session_state.payment_verified:
         st.warning("Please complete the Cashfree test payment first.")
+        st.stop()
+    if track not in TRACKS:
+        st.error("Invalid target domain selection.")
         st.stop()
     wait = COOLDOWN_SECONDS - (time.time() - st.session_state.last_run)
     if cv_file is None:
@@ -177,7 +193,7 @@ if st.button(
     try:
         cv_text = extract_cv_text(cv_file.getvalue())
         with st.spinner("Analyzing your profile..."):
-            report = analyze(cv_text, jd_text.strip(), st.secrets["GEMINI_API_KEY"], model)
+            report = analyze(cv_text, jd_text.strip(), st.secrets["GEMINI_API_KEY"], model, track=track)
     except (CVError, AnalysisError) as exc:
         st.error(str(exc))
         st.stop()

@@ -8,9 +8,10 @@ The entire stack is designed to operate on **100% free-tier** services with zero
 
 ## Features
 
-- **Automated Skill-Gap Analysis:** Extracts requirements from the job description, marks them as *must-have* or *nice-to-have*, and evaluates the candidate's qualifications as *met*, *partial*, or *missing* with direct textual evidence from the resume.
+- **Automated Skill-Gap Analysis:** Extracts requirements from the job description, marks them as *must-have* or *nice-to-have*, and evaluates the candidate's qualifications as *met*, *partial*, or *missing* with direct textual evidence from the resume using calibrated few-shot grading examples and low-temperature (`0.1`) consistency tuning.
+- **Role / Domain Track Selection:** Supports tailored evaluation lenses for *General*, *Tech & Engineering*, *MBA / Product & Strategy*, *Finance & Analytics*, and *Marketing & Growth*.
 - **Deterministic Match Score:** The AI model never computes the score. A fixed Python formula calculates points (must-have = 2 points, nice-to-have = 1 point; met = 1.0, partial = 0.5, missing = 0.0) and computes `round(100 * earned / available)`.
-- **Personalized Learning Roadmap:** Suggests focused learning topics, platforms (e.g. Coursera, Udemy), search phrases, and estimated study weeks for all missing or partial skills.
+- **Prioritized Learning Roadmap & Coaching:** Suggests prioritized (`high` / `medium` / `low`) learning topics, platforms (e.g. Coursera, Udemy), search phrases, estimated study weeks, honest resume improvement tips, and likely interview questions for missing or partial skills.
 - **Privacy First:** Resume text is never stored or logged anywhere. Only the job description and generated report are logged to Google Sheets for review.
 - **Cashfree Sandbox Test Payment Gate:** Requires completing a ₹1 INR test payment via Cashfree's free Sandbox environment before unlocking profile analysis for the session.
 - **Anti-Abuse & Quota Protections:** 2 MB PDF upload limit, 5-page ceiling, text extraction limits (200 min chars, 15,000 max chars), job description size limits (100–6,000 chars), delimiter neutralization to prevent prompt injection, 30-second cooldown between runs, and a 5-run cap per session.

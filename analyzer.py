@@ -25,6 +25,41 @@ Rules:
 9. If the CV is not a resume or the job description is not a job posting, return empty
    requirements and roadmap lists and say why in the summary."""
 
+GRADING_EXAMPLES = """Calibration examples (follow strictly):
+- JD asks for "3+ years production Python" | CV says "Built REST APIs in Python for 4 years":
+  status="met", evidence="Built REST APIs in Python for 4 years".
+- JD asks for "3+ years production Python" | CV says "Completed Python coursework project":
+  status="partial", evidence="Completed Python coursework project".
+- JD asks for "Kubernetes" | CV does not mention containers or orchestration:
+  status="missing", evidence="".
+Additional coaching rules:
+- Set roadmap priority to "high" for missing must-have skills, "medium" for partial must-have or
+  missing nice-to-have skills, and "low" otherwise.
+- Add up to 3 honest resume_tips to better highlight existing CV experience (no invented skills).
+- Add up to 3 interview_questions targeting the candidate's partial or missing gaps.
+- Under Rule 9 (invalid CV or non-job description), return empty resume_tips and interview_questions too."""
+
+TRACK_HINTS = {
+    "General": "Evaluate requirements and learning resources neutrally for the target role.",
+    "Tech & Engineering": (
+        "Focus on production engineering depth, system design, tooling, and testing. "
+        "Prefer practical engineering platforms such as Coursera, Udemy, freeCodeCamp, or official docs."
+    ),
+    "MBA / Product & Strategy": (
+        "Focus on product strategy, P&L/business impact, cross-functional leadership, and analytics. "
+        "Prefer business/product platforms such as Coursera, edX, Reforge, or Product School."
+    ),
+    "Finance & Analytics": (
+        "Focus on financial modeling, valuation, Excel/SQL/BI tools, risk analysis, and quantitative rigor. "
+        "Prefer finance/data platforms such as Coursera, CFI, edX, or Kaggle."
+    ),
+    "Marketing & Growth": (
+        "Focus on campaign metrics, acquisition channels, CRM/SEO/paid media tools, and experimentation. "
+        "Prefer marketing platforms such as Google Skillshop, HubSpot Academy, Coursera, or Meta Blueprint."
+    ),
+}
+TRACKS = list(TRACK_HINTS.keys())
+
 WEIGHT = {"must-have": 2, "nice-to-have": 1}
 CREDIT = {"met": 1.0, "partial": 0.5, "missing": 0.0}
 
@@ -39,6 +74,9 @@ class Requirement(BaseModel):
 
 class RoadmapItem(BaseModel):
     skill: str
+    priority: Literal["high", "medium", "low"] = Field(
+        description="high for missing must-have, medium for partial must-have or missing nice-to-have, low otherwise."
+    )
     what_to_learn: str = Field(description="The topic to study, in one sentence.")
     platform: str = Field(description="Platform name only, such as Coursera or Udemy. No URLs.")
     search_phrase: str = Field(description="What to type into that platform's search box.")
@@ -52,6 +90,12 @@ class Analysis(BaseModel):
     summary: str = Field(description="Three sentences at most.")
     requirements: List[Requirement]
     roadmap: List[RoadmapItem]
+    resume_tips: List[str] = Field(
+        description="Up to 3 honest tips to reframe existing CV experience; empty if invalid input."
+    )
+    interview_questions: List[str] = Field(
+        description="Up to 3 targeted interview questions on partial or missing gaps; empty if invalid input."
+    )
 
 
 class Report(Analysis):
@@ -90,9 +134,12 @@ def _neutralise(text: str) -> str:
     return text.replace("<", "(").replace(">", ")")
 
 
-def build_prompt(cv_text: str, jd_text: str) -> str:
+def build_prompt(cv_text: str, jd_text: str, track: str = "General") -> str:
+    track_hint = TRACK_HINTS.get(track, TRACK_HINTS["General"])
     return (
         f"{RULES}\n\n"
+        f"{GRADING_EXAMPLES}\n\n"
+        f"Target domain focus ({track}): {track_hint}\n\n"
         f"<cv>\n{_neutralise(cv_text)}\n</cv>\n\n"
         f"<job_description>\n{_neutralise(jd_text)}\n</job_description>\n\n"
         "Write the JSON report now. Rule 1 still applies."
@@ -110,15 +157,18 @@ def build_report(json_text: str) -> Report:
         summary=analysis.summary,
         requirements=requirements,
         roadmap=analysis.roadmap,
+        resume_tips=analysis.resume_tips,
+        interview_questions=analysis.interview_questions,
         match_score=calculate_score(requirements),
     )
 
 
-def analyze(cv_text: str, jd_text: str, api_key: str, model: str) -> Report:
+def analyze(cv_text: str, jd_text: str, api_key: str, model: str, track: str = "General") -> Report:
     client = genai.Client(api_key=api_key)
     interaction = client.interactions.create(
         model=model,
-        input=build_prompt(cv_text, jd_text),
+        input=build_prompt(cv_text, jd_text, track=track),
+        generation_config={"temperature": 0.1},
         response_format={
             "type": "text",
             "mime_type": "application/json",
